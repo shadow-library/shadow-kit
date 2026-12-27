@@ -45,10 +45,11 @@ struct ShadowFieldChrome<Leading: View, Trailing: View>: ViewModifier {
         .padding(.horizontal, metrics.horizontalPadding)
         .padding(.vertical, metrics.verticalPadding)
         .frame(minHeight: metrics.minHeight, alignment: kind == .multiline ? .top : .center)
-        .background { ShadowFieldSurface(phase: phase, metrics: metrics) }
+        .background {
+          // On the field as a whole, the gesture would hide a button beside the text from accessibility.
+          ShadowFieldSurface(phase: phase, metrics: metrics).contentShape(.rect).onTapGesture { if externalFocus == nil { isFocused = true } }
+        }
         .opacity(isEnabled ? 1 : ShadowOpacity.disabled)
-        .contentShape(.rect)
-        .onTapGesture { if externalFocus == nil { isFocused = true } }
     }
   }
 
