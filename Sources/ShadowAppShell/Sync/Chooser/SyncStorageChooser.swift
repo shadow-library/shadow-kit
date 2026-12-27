@@ -189,12 +189,10 @@ struct StorageCard: View {
             .accessibilityHidden(true)
         }
       }
-      .padding(Spacing.space4)
-      .frame(maxWidth: .infinity, alignment: .leading)
+      .shadowCard()
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .shadowCard()
     .disabled(!isEnabled)
     .accessibilityAddTraits(isSelected ? .isSelected : [])
     .accessibilityIdentifier(identifier)
