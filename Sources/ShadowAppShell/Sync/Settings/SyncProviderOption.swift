@@ -6,6 +6,8 @@ nonisolated struct SyncProviderOption: Equatable, Identifiable, Sendable {
     /// The build was signed without the iCloud and push capabilities, so it never touches CloudKit.
     case notSignedForICloud
     case noAppRegistration
+    /// A device has one account of iCloud or a drive, so the vault cannot move to another account of the storage it syncs with.
+    case inUse
   }
 
   let kind: SyncProviderKind
@@ -14,17 +16,18 @@ nonisolated struct SyncProviderOption: Equatable, Identifiable, Sendable {
   var id: SyncProviderKind { kind }
   var isAvailable: Bool { unavailability == nil }
 
-  /// The services this build can offer; one it does not support yet is left out, not shown as unavailable.
-  static func offered(hasICloud: Bool) -> [SyncProviderOption] {
-    all(hasICloud: hasICloud).filter { $0.unavailability != .noAppRegistration }
+  /// The services this build can offer; one it does not support yet is left out, not shown as unavailable. `syncedKind` is the storage the vault moves away from.
+  static func offered(hasICloud: Bool, registrations: SyncProviderRegistrations = .none, movingFrom syncedKind: SyncProviderKind? = nil) -> [SyncProviderOption] {
+    all(hasICloud: hasICloud, registrations: registrations, movingFrom: syncedKind).filter { $0.unavailability != .noAppRegistration }
   }
 
-  static func all(hasICloud: Bool) -> [SyncProviderOption] {
+  static func all(hasICloud: Bool, registrations: SyncProviderRegistrations = .none, movingFrom syncedKind: SyncProviderKind? = nil) -> [SyncProviderOption] {
     SyncProviderKind.allCases.map { kind in
       switch kind {
-      case .iCloud: SyncProviderOption(kind: kind, unavailability: hasICloud ? nil : .notSignedForICloud)
+      case .iCloud: SyncProviderOption(kind: kind, unavailability: !hasICloud ? .notSignedForICloud : kind == syncedKind ? .inUse : nil)
       case .localFolder, .s3: SyncProviderOption(kind: kind, unavailability: nil)
-      case .oneDrive, .googleDrive: SyncProviderOption(kind: kind, unavailability: .noAppRegistration)
+      case .oneDrive, .googleDrive:
+        SyncProviderOption(kind: kind, unavailability: !registrations.kinds.contains(kind) ? .noAppRegistration : kind == syncedKind ? .inUse : nil)
       }
     }
   }
@@ -49,6 +52,7 @@ nonisolated struct SyncProviderOption: Equatable, Identifiable, Sendable {
       String(localized: "OneDrive sync is not available in \(app.displayName) yet.", table: "SyncSettings", bundle: .module)
     case .noAppRegistration:
       String(localized: "Google Drive sync is not available in \(app.displayName) yet.", table: "SyncSettings", bundle: .module)
+    case .inUse: String(localized: "Your \(app.vaultNoun) already syncs with \(name).", table: "SyncSettings", bundle: .module)
     }
   }
 

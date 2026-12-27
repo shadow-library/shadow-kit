@@ -3,6 +3,7 @@ import OSLog
 import ShadowCore
 import ShadowKeychain
 import ShadowSync
+import ShadowSyncCloudKit
 
 /// Works out where the vault stands on this device and, once it can, hands out what `SyncEngine` needs. Calls run one at a time.
 /// A saved location is never replaced here: a different account or a different vault at the location stops sync until the user decides, and an
@@ -21,6 +22,8 @@ public actor SyncStartup {
   private struct CachedProvider {
     let id: Int
     let settings: SyncProviderSettings
+    /// Only for a kind the owner signs in to, whose provider keeps to the account it was made for.
+    let account: SyncAccountBinding?
     let provider: any StorageProvider
   }
 
@@ -64,7 +67,8 @@ public actor SyncStartup {
 
   /// The attached vault's attachment, whatever a move in progress says, and the location `settings` names for it with this device's account binding;
   /// nil names the attached location itself.
-  func moveContext(to requested: SyncProviderSettings?) async throws(SyncStartupError) -> SyncMoveContext {
+  /// `makesPlace` is for a move, which may put the vault in a zone its owner deleted.
+  func moveContext(to requested: SyncProviderSettings?, makesPlace: Bool = false) async throws(SyncStartupError) -> SyncMoveContext {
     guard environment.route == nil else { throw .notAttached }
     await acquire()
     defer { release() }
@@ -87,7 +91,9 @@ public actor SyncStartup {
     case .temporarilyUnavailable: throw .accountUnavailable
     }
     let target = settings == location.settings ? location : SyncLocation(settings: settings, vault: location.vault, account: binding)
-    return SyncMoveContext(source: attachment, target: target, targetProvider: try provider(for: settings).provider, locations: environment.locationStore)
+    let targetProvider = try provider(for: settings, account: binding).provider
+    if target != location { try await reopenIfLost(targetProvider, makesPlace: makesPlace) }
+    return SyncMoveContext(source: attachment, target: target, targetProvider: targetProvider, locations: environment.locationStore)
   }
 
   /// An unreadable journal counts as a move in progress: running the old engine under a half-moved replica is what the journal prevents.
@@ -109,16 +115,79 @@ public actor SyncStartup {
   public func discover(_ settings: SyncProviderSettings) async throws(SyncStartupError) -> VaultDiscovery {
     await acquire()
     defer { release() }
-    let setup = try setup(for: settings)
+    return try await survey(settings).discovery
+  }
+
+  /// Which of `places` to use, and what it holds, in the order a storage uses them; nil when none will do.
+  ///
+  /// What a vault left behind stays where it was, the copy of a move given up too, and only its owner deletes such a copy, so the places may have gaps: the look ends
+  /// after `VaultPlace.gap` empty ones. A device new to the vault joins it where it is in use, else where its notice leads on, and a copy that nobody synced at only
+  /// when there is nothing else. A move passes over what its own vault left and takes the first empty place, never one beside another vault.
+  func look(in places: [SyncProviderSettings], for purpose: VaultPlace.Purpose) async throws(SyncStartupError) -> VaultPlace? {
+    await acquire()
+    defer { release() }
+    var own: VaultID?
+    if purpose == .moving, case .attached(let location)? = try? environment.locationStore.load() { own = location.vault }
+    var empty: VaultPlace?
+    var used: (place: VaultPlace, use: VaultPlace.Use)?
+    var gap = 0
+    for settings in places where gap < VaultPlace.gap {
+      let (setup, discovery) = try await survey(settings)
+      let place = VaultPlace(settings: settings, discovery: discovery)
+      switch (purpose, discovery) {
+      case (_, .empty):
+        empty = empty ?? place
+        gap += 1
+        continue
+      case (.moving, .unrecognized): break
+      case (.moving, .found(let vault)) where vault == own: break
+      case (.moving, _): return place
+      case (.joining, _):
+        let use: VaultPlace.Use
+        do {
+          use = try await setup.use(of: discovery)
+        } catch {
+          throw .setup(error)
+        }
+        if used.map({ use >= $0.use }) ?? true { used = (place, use) }
+      }
+      gap = 0
+    }
+    return used?.place ?? empty
+  }
+
+  private func survey(_ settings: SyncProviderSettings) async throws(SyncStartupError) -> (setup: VaultSetup, discovery: VaultDiscovery) {
+    var account: SyncAccountBinding?
+    if settings.kind.needsSignIn, case .available(let binding) = await environment.account(settings) { account = binding }
+    let setup = try setup(for: settings, account: account)
     do {
-      return try await setup.discover()
+      if let cloudKit = setup.provider as? CloudKitStorageProvider, try await cloudKit.lookAgain() != nil { return (setup, .empty) }
+    } catch {
+      throw .setup(.storage(error))
+    }
+    do {
+      return (setup, try await setup.discover())
     } catch {
       throw .setup(error)
     }
   }
 
+  /// A zone this device knows as lost is asked for again, since another device may have made it anew. `makesPlace`: the owner agreed to keep the vault here, so one
+  /// that is still gone is made anew.
+  private func reopenIfLost(_ provider: any StorageProvider, makesPlace: Bool) async throws(SyncStartupError) {
+    do {
+      guard let cloudKit = provider as? CloudKitStorageProvider, try await cloudKit.condition() != nil else { return }
+      if try await cloudKit.lookAgain() != nil, makesPlace { try await cloudKit.recreateZone() }
+    } catch {
+      throw .storage(error)
+    }
+  }
+
   /// The explicit "Create a vault here" or "Join the vault found here"; it also turns sync back on after `detach()`.
-  public func attach(_ settings: SyncProviderSettings, choice: VaultChoice) async throws(SyncStartupError) -> SyncStartupResult {
+  /// `preparing` runs once nothing but saving the location is left.
+  public func attach(
+    _ settings: SyncProviderSettings, choice: VaultChoice, preparing: @Sendable () async throws(SyncStartupError) -> Void = {}
+  ) async throws(SyncStartupError) -> SyncStartupResult {
     guard environment.route == nil else { throw .notAttached }
     await acquire()
     defer { release() }
@@ -138,7 +207,8 @@ public actor SyncStartup {
     case .temporarilyUnavailable: throw .accountUnavailable
     }
     try probeKeychain()
-    let setup = try setup(for: settings)
+    let setup = try setup(for: settings, account: binding)
+    if case .create = choice { try await reopenIfLost(setup.provider, makesPlace: true) }
     let vault: VaultID
     do {
       switch choice {
@@ -148,6 +218,7 @@ public actor SyncStartup {
     } catch {
       throw Self.failure(of: error)
     }
+    try await preparing()
     return try await bind(SyncLocation(settings: settings, vault: vault, account: binding))
   }
 
@@ -165,6 +236,7 @@ public actor SyncStartup {
   }
 
   /// Turns sync off: forgets the location and keeps the automatic provider from attaching again. The vault's files and keys stay where they are.
+  /// A move begun from that location goes with it, since its journal would hold back sync wherever the database is attached next.
   public func detach() async throws(SyncStartupError) {
     guard environment.route == nil else { throw .notAttached }
     await acquire()
@@ -173,6 +245,11 @@ public actor SyncStartup {
       try environment.locationStore.turnOff()
     } catch {
       throw await locationFailure(error)
+    }
+    do throws(SyncMoveError) {
+      try SyncMoveJournalStore(beside: environment.locationStore).clear()
+    } catch {
+      Self.logger.warning("An unfinished move was not forgotten code=\(error.code, privacy: .public)")
     }
     cachedRing = nil
     cachedKeyServices = SyncKeyServices()
@@ -204,7 +281,7 @@ public actor SyncStartup {
     case .temporarilyUnavailable: return SyncStartupResult(phase: .accountUnavailable)
     }
     if let refused = try keychainRefusal() { return SyncStartupResult(phase: refused) }
-    let setup = try setup(for: settings)
+    let setup = try setup(for: settings, account: binding)
     let vault: VaultID
     do {
       switch try await setup.discover() {
@@ -242,7 +319,7 @@ public actor SyncStartup {
       }
     }
     if let refused = try keychainRefusal() { return SyncStartupResult(phase: refused, location: location) }
-    let cached = try provider(for: location.settings)
+    let cached = try provider(for: location.settings, account: location.account)
     if attachedProvider?.id != cached.id {
       attachedProvider = cached
       if discoveryProvider?.id == cached.id { discoveryProvider = nil }
@@ -338,8 +415,8 @@ public actor SyncStartup {
     return await environment.hasUnlockedSinceBoot() ? .location(error) : .deviceLocked
   }
 
-  private func setup(for settings: SyncProviderSettings) throws(SyncStartupError) -> VaultSetup {
-    setup(with: try provider(for: settings).provider)
+  private func setup(for settings: SyncProviderSettings, account: SyncAccountBinding?) throws(SyncStartupError) -> VaultSetup {
+    setup(with: try provider(for: settings, account: account).provider)
   }
 
   private func setup(with provider: any StorageProvider) -> VaultSetup {
@@ -350,12 +427,14 @@ public actor SyncStartup {
 
   /// One provider for the attached location and one for the latest discovery elsewhere, so looking at another location never makes a second
   /// provider for the attached one; two CloudKit providers of one container would share its index state.
-  private func provider(for settings: SyncProviderSettings) throws(SyncStartupError) -> CachedProvider {
-    if let attachedProvider, attachedProvider.settings == settings { return attachedProvider }
-    if let discoveryProvider, discoveryProvider.settings == settings { return discoveryProvider }
+  private func provider(for settings: SyncProviderSettings, account: SyncAccountBinding?) throws(SyncStartupError) -> CachedProvider {
+    let account = settings.kind.needsSignIn ? account : nil
+    for made in [attachedProvider, discoveryProvider] {
+      if let made, made.settings == settings, made.account == account { return made }
+    }
     do {
       providerCount += 1
-      let made = CachedProvider(id: providerCount, settings: settings, provider: try environment.provider(settings))
+      let made = CachedProvider(id: providerCount, settings: settings, account: account, provider: try environment.provider(settings))
       discoveryProvider = made
       return made
     } catch {

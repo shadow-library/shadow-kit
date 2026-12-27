@@ -20,12 +20,15 @@ struct SyncWorld {
   let wiring: SyncWiring
   let provider: CountingProvider
 
-  /// `storage` shares one storage folder between worlds; `stores` replaces the in-memory keychain of `keychain`.
+  /// `storage` shares one storage folder between worlds; `stores` replaces the in-memory keychain of `keychain`; `directory` is an earlier world's, for the same device's next
+  /// launch; `signIn` answers for the drives of `registrations`.
   init(
-    cloudKit: CloudKitAccess? = nil, keychain: InMemoryKeychain.Device = InMemoryKeychain().device("mac"), storage: URL? = nil, stores: SyncSecureStores? = nil,
-    s3Transport: StubHTTPTransport? = nil
+    cloudKit: CloudKitAccess? = nil, attachesICloudOnFirstUse: Bool = true, keychain: InMemoryKeychain.Device = InMemoryKeychain().device("mac"), directory: URL? = nil,
+    storage: URL? = nil, stores: SyncSecureStores? = nil, registrations: SyncProviderRegistrations = .none, s3Transport: StubHTTPTransport? = nil, signIn: FakeSignIn? = nil
   ) throws {
-    directory = FileManager.default.temporaryDirectory.appending(path: "ShadowAppShellSyncTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+    let directory =
+      directory ?? FileManager.default.temporaryDirectory.appending(path: "ShadowAppShellSyncTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+    self.directory = directory
     folder = storage ?? directory.appending(path: "Storage", directoryHint: .isDirectory)
     let support = directory.appending(path: "Application Support", directoryHint: .isDirectory)
     let paths = SyncPaths(
@@ -38,12 +41,10 @@ struct SyncWorld {
         credentials: keychain.store(service: "\(AppIdentity.fixture.id).sync.credentials", scope: .synced),
         marker: keychain.store(service: "\(AppIdentity.fixture.id).sync.device", scope: .device),
         tokens: keychain.store(service: "\(AppIdentity.fixture.id).sync.tokens", scope: .device))
-    if let s3Transport {
-      wiring = SyncWiring(
-        identity: .fixture, paths: paths, stores: stores, cloudKit: cloudKit, device: Self.device, s3Transport: s3Transport, awaitVaultConfirmation: {})
-    } else {
-      wiring = SyncWiring(identity: .fixture, paths: paths, stores: stores, cloudKit: cloudKit, device: Self.device, awaitVaultConfirmation: {})
-    }
+    wiring = SyncWiring(
+      identity: .fixture, paths: paths, stores: stores, cloudKit: cloudKit, attachesICloudOnFirstUse: attachesICloudOnFirstUse, registrations: registrations,
+      device: Self.device, s3Transport: s3Transport ?? StubHTTPTransport { _ in throw URLError(.notConnectedToInternet) }, driveTransport: signIn ?? FakeSignIn(),
+      awaitVaultConfirmation: {})
     provider = try CountingProvider(root: folder)
   }
 
@@ -287,6 +288,29 @@ struct SyncRuntimesTests {
     #expect(await runtimes.changeNotice())
     #expect(world.provider.listings > before)
     await runtimes.shutDown()
+  }
+
+  @Test func shouldSayWhetherTheVaultHoldsWhatItsStorageDoes() async throws {
+    let world = try SyncWorld()
+    defer { world.remove() }
+    let runtimes = world.runtimes()
+    #expect(await runtimes.freshness() == .behind, "nothing is known before the launch")
+    let (store, clock) = try SyncWorld.openStore()
+    await runtimes.phaseChanged(.active)
+    await runtimes.launch(store, trustedClock: clock)
+    #expect(await runtimes.freshness() == .current(isTimeTrusted: false))
+    #expect(world.provider.listings == 0)
+
+    let runtime = try #require(runtimes.runtime)
+    #expect(try await runtime.attach(world.settings, choice: .create).canSync)
+    #expect(await runtimes.freshness() == .current(isTimeTrusted: false))
+    let before = world.provider.listings
+    clock.record(serverDate: .now)
+    #expect(await runtimes.freshness() == .current(isTimeTrusted: true))
+    #expect(world.provider.listings > before)
+
+    await runtimes.shutDown()
+    #expect(await runtimes.freshness() == .behind)
   }
 
   @Test func shouldNameAReplicaFromTheVaultsReplicaDirectoryAndLeaveAnUnknownOneOut() async throws {

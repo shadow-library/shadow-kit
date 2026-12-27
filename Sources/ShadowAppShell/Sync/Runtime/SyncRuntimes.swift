@@ -11,8 +11,8 @@ import SwiftUI
 /// worst of them winning. Launch starts the primary; its routes start once it attaches a location and follow the app's `SyncedVault.routes` for that
 /// location's class policy. The scene phase and, on the Mac, the app or a window becoming active bring them to the front, as worker mode keeps them on a
 /// Mac with no window; the background sends what is left inside a background task; every committed local write is handed to its store's runtime; a silent
-/// push asks them to look for changes. A vault opened in place of another shuts the other's runtimes down first; launches, reroutes and shutdowns apply
-/// one at a time, in order.
+/// push asks them to look for changes, and so does each background refresh of an app that asked for those. A vault opened in place of another shuts the
+/// other's runtimes down first; launches, reroutes and shutdowns apply one at a time, in order.
 @MainActor
 @Observable
 public final class SyncRuntimes {
@@ -57,6 +57,9 @@ public final class SyncRuntimes {
   @ObservationIgnored private var sceneInFront = false
   @ObservationIgnored private var keptInFront = false
   @ObservationIgnored private var lastForeground: ContinuousClock.Instant?
+  @ObservationIgnored private var refresh: SyncBackgroundRefresh?
+  /// While a background refresh looks at the storage, the runtimes are in front although the app is not.
+  @ObservationIgnored private var isRefreshing = false
 
   /// A nil factory syncs nothing, as while XCTest hosts the app.
   init(
@@ -75,14 +78,16 @@ public final class SyncRuntimes {
     self.init(identity: identity, factory: factory, wiring: nil)
   }
 
-  public static func live(identity: AppIdentity) -> SyncRuntimes {
+  /// `attachesICloudOnFirstUse: false` is for an app whose owner chooses a storage, as with `SyncStorageChooser`: nothing syncs until then, and iCloud is
+  /// connected as any other storage is. A build whose Info.plist names OneDrive's or Google Drive's client id offers those too.
+  public static func live(identity: AppIdentity, attachesICloudOnFirstUse: Bool = true) -> SyncRuntimes {
     #if DEBUG
       if let refusal = uiTestRefusal(in: UITestMode.current) { fatalError(UITestMode.failureMessage(refusal)) }
     #endif
     guard !VaultDirectory.isHostedByTests else { return SyncRuntimes(identity: identity, factory: nil) }
     let wiring: SyncWiring
     do throws(VaultOpenError) {
-      wiring = try SyncWiring.live(identity: identity)
+      wiring = try SyncWiring.live(identity: identity, attachesICloudOnFirstUse: attachesICloudOnFirstUse)
     } catch {
       logger.error("Sync is off: its files have no place code=\(error.code, privacy: .public)")
       return SyncRuntimes(identity: identity, factory: { _, _ in nil })
@@ -169,11 +174,58 @@ public final class SyncRuntimes {
     await foreground(at: now)
   }
 
+  /// After the owner signed in to the attached drive again: every store looks at once instead of at its next try.
+  func signedInAgain() async {
+    await foreground(at: .now)
+  }
+
+  /// The drive the vault syncs with, when it has to be signed in to again before sync goes on.
+  func driveToSignInTo() -> SyncProviderKind? {
+    guard status.needsAccount, let wiring else { return nil }
+    do throws(SyncLocationError) {
+      guard case .attached(let location) = try wiring.locationStore().load(), location.kind.needsSignIn else { return nil }
+      return wiring.drives.registrations.refusal(of: location.settings) == nil ? location.kind : nil
+    } catch {
+      return nil
+    }
+  }
+
+  /// Looks at the storage now, for work that must not act on an old copy of the vault or on a wrong clock, as deleting for good what is past its time.
+  public func freshness() async -> VaultFreshness {
+    guard !isInert else { return .current(isTimeTrusted: false) }
+    guard hasStarted, let runtime, await runtime.catchUp() else { return .behind }
+    guard case .estimate = trustedClock.now() else { return .current(isTimeTrusted: false) }
+    return .current(isTimeTrusted: true)
+  }
+
   /// For a silent push: false when no vault syncs, true once the syncs it started are done.
   public func changeNotice() async -> Bool {
     guard runtime != nil else { return false }
     await Self.each(runtimes) { await $0.changeNotice() }
     return true
+  }
+
+  /// Whether iOS is asked to start the app now and then to sync, as the sync settings then say.
+  var refreshesInBackground: Bool { refresh != nil }
+
+  #if os(iOS)
+    /// From now on the vault also syncs now and then while the app is in the background, when iOS grants it a moment, with whatever storage it has. Call it before the
+    /// app has finished launching. `open` opens the vault and launches its sync, as for a silent push; `settle` does what the app has to do with what arrived, before
+    /// what is unsent goes up. Nothing happens in a build without `AppCapability.backgroundRefresh`, or where sync never runs.
+    public func refreshInBackground(opening open: @escaping @MainActor () async -> Void, settling settle: @escaping @MainActor () async -> Void = {}) {
+      guard let identifier = BackgroundRefreshIdentifier.permitted(in: Bundle.main.infoDictionary) else { return }
+      refreshInBackground(identifier, through: SystemBackgroundRefreshScheduler.shared, opening: open, settling: settle)
+    }
+  #endif
+
+  func refreshInBackground(
+    _ identifier: String, through scheduler: any BackgroundRefreshScheduler, deadline: Duration = SyncBackgroundRefresh.deadline,
+    opening open: @escaping @MainActor () async -> Void, settling settle: @escaping @MainActor () async -> Void
+  ) {
+    guard !isInert else { return }
+    refresh = SyncBackgroundRefresh(
+      identifier, scheduler: scheduler, deadline: deadline, pass: { [weak self] in await self?.look(opening: open, settling: settle) },
+      cutShort: { [weak self] in await self?.endLook() })
   }
 
   /// Before the Mac app quits: what is unsent goes up, for at most `timeout`.
@@ -191,11 +243,45 @@ public final class SyncRuntimes {
     inFront = false
     let runtimes = runtimes
     guard !runtimes.isEmpty else { return }
-    await background("sync-final-upload") { await Self.each(runtimes) { await $0.background() } }
+    await background("sync-final-upload") {
+      // Beside the upload, not before it: the app may be back in front by then.
+      async let asked: Void = self.askForRefresh()
+      await Self.each(runtimes) { await $0.background() }
+      await asked
+    }
+  }
+
+  /// Before the launch run has ended nothing is known of a storage, and what was asked for earlier stands.
+  private func askForRefresh() async {
+    guard let refresh, hasStarted, let runtime else { return }
+    if runtime.status == .off { refresh.withdraw() } else { await refresh.ask() }
+  }
+
+  /// One look from the background. The runtimes take it for a foreground, which skips a wait this device chose, asks iCloud and looks for keys, and are put back at
+  /// its end. An app that comes to the front meanwhile takes over, and one whose task is cancelled leaves the rest to whoever cancelled it.
+  private func look(opening open: () async -> Void, settling settle: () async -> Void) async {
+    guard !inFront else { return }
+    isRefreshing = true
+    let known = runtime
+    await open()
+    guard isRefreshing, !Task.isCancelled else { return }
+    // A runtime that was launched just now has looked already.
+    if let known, known === runtime { await Self.each(runtimes) { await $0.foreground() } }
+    guard isRefreshing, !Task.isCancelled else { return }
+    await settle()
+    guard !Task.isCancelled else { return }
+    await endLook()
+  }
+
+  private func endLook() async {
+    guard isRefreshing else { return }
+    isRefreshing = false
+    await Self.each(runtimes) { await $0.background() }
   }
 
   private func foreground(at now: ContinuousClock.Instant) async {
     inFront = true
+    isRefreshing = false
     lastForeground = now
     await Self.each(runtimes) { await $0.foreground() }
   }
@@ -230,14 +316,18 @@ public final class SyncRuntimes {
     summarize()
     await replaced?.shutdown()
     guard let vault, self.store == ObjectIdentifier(vault.primary), let made = factory?(vault.primaryStore, trustedClock) else { return }
+    await wiring?.signOutUnusedDrives()
     runtime = made
     self.vault = vault
     canMoveVault = vault.declaredRoutes.isEmpty
     self.trustedClock = trustedClock
     watchers = [follow(made, of: vault.primary), forwardWrites(of: vault.primary, to: made)]
-    if inFront { await made.foreground() }
+    if inFront || isRefreshing { await made.foreground() }
     await made.start()
-    if runtime === made { hasStarted = true }
+    if runtime === made {
+      hasStarted = true
+      if !inFront { await askForRefresh() }
+    }
     await applyRoutes()
   }
 
@@ -273,7 +363,7 @@ public final class SyncRuntimes {
       guard let synced = wanted[route], let made = factory?(synced, trustedClock) else { continue }
       let running = RoutedRuntime(synced: synced, location: location, runtime: made)
       routed[route] = running
-      running.watchers = [follow(made, route: route, of: synced.store), forwardWrites(of: synced.store, to: made), Self.launch(made, inFront: inFront)]
+      running.watchers = [follow(made, route: route, of: synced.store), forwardWrites(of: synced.store, to: made), Self.launch(made, inFront: inFront || isRefreshing)]
       Self.logger.info("Started syncing a routed store route=\(route.name, privacy: .public)")
     }
   }
@@ -369,6 +459,13 @@ public final class SyncRuntimes {
       for await _ in changes { await runtime.localWrite() }
     }
   }
+}
+
+public enum VaultFreshness: Sendable, Equatable {
+  /// The storage could not be read just now, or not all it holds.
+  case behind
+  /// The vault holds what its storage does, or syncs nowhere. Without a trusted time only the device's own clock says how late it is.
+  case current(isTimeTrusted: Bool)
 }
 
 /// A routed store's runtime and the location it was started for: a new location, store or configuration starts a new one.

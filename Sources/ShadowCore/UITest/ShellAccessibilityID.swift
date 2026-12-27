@@ -77,6 +77,7 @@ nonisolated public enum ShellAccessibilityID: String, Sendable, CaseIterable {
   case syncKeysButtonPhraseSetup = "shell.sync-keys-button.phrase-setup"
   case syncKeysSheetDone = "shell.sync-keys-sheet.done"
   case syncSettingsButton = "shell.sync-settings-button.open"
+  case syncSettingsButtonSignIn = "shell.sync-settings-button.sign-in"
   case syncSettingsSheetDone = "shell.sync-settings-sheet.done"
 
   case syncSettingsTeamlessNotice = "shell.sync-settings.teamless-notice"
@@ -85,6 +86,8 @@ nonisolated public enum ShellAccessibilityID: String, Sendable, CaseIterable {
   case syncSettingsFailure = "shell.sync-settings.failure"
   case syncSettingsNotice = "shell.sync-settings.notice"
   case syncSettingsTurnOn = "shell.sync-settings.turn-on"
+  case syncSettingsSignIn = "shell.sync-settings.sign-in"
+  case syncSettingsStopSignIn = "shell.sync-settings.stop-sign-in"
   case syncSettingsMove = "shell.sync-settings.move"
   case syncSettingsDisconnect = "shell.sync-settings.disconnect"
   case syncSettingsAbandonMove = "shell.sync-settings.abandon-move"
@@ -105,6 +108,11 @@ nonisolated public enum ShellAccessibilityID: String, Sendable, CaseIterable {
   case syncConnectCancel = "shell.sync-connect.cancel"
   case syncConnectDone = "shell.sync-connect.done"
   case syncConnectChooseFolder = "shell.sync-connect.choose-folder"
+  case syncConnectSignIn = "shell.sync-connect.sign-in"
+  case syncConnectStopSignIn = "shell.sync-connect.stop-sign-in"
+  case syncConnectOtherAccount = "shell.sync-connect.other-account"
+  case syncConnectContinueSignedIn = "shell.sync-connect.continue-signed-in"
+  case syncConnectThisDevice = "shell.sync-connect.this-device"
   case syncConnectCreate = "shell.sync-connect.create"
   case syncConnectJoin = "shell.sync-connect.join"
   case syncConnectDiscoveryFailure = "shell.sync-connect.discovery-failure"
@@ -118,6 +126,18 @@ nonisolated public enum ShellAccessibilityID: String, Sendable, CaseIterable {
   case syncConnectProvider = "shell.sync-connect.provider"
   case syncS3Field = "shell.sync-s3.field"
   case syncS3FieldIssue = "shell.sync-s3.field-issue"
+
+  case syncChooserStorage = "shell.sync-chooser.storage"
+  case syncChooserOtherStorage = "shell.sync-chooser.other-storage"
+  case syncChooserThisDevice = "shell.sync-chooser.this-device"
+  case syncChooserConnected = "shell.sync-chooser.connected"
+  case syncChooserChange = "shell.sync-chooser.change"
+  case syncChooserChangeNotice = "shell.sync-chooser.change-notice"
+  case syncChooserChangeCancel = "shell.sync-chooser.change-cancel"
+  case syncChooserChangeConfirm = "shell.sync-chooser.change-confirm"
+  case syncChooserFailure = "shell.sync-chooser.failure"
+  case syncChooserBack = "shell.sync-chooser.back"
+  case syncChooserContinue = "shell.sync-chooser.continue"
 
   case syncKeysFailure = "shell.sync-keys.failure"
   case syncKeysNotice = "shell.sync-keys.notice"
@@ -156,7 +176,7 @@ extension ShellAccessibilityID {
   public static let rowBases: [ShellAccessibilityID] = [
     .aiKeyField, .aiKeySave, .aiKeyRemove, .aiKeyFailure, .aiKeyUnverified, .aiKeySaveAnyway, .aiKeyReveal, .aiKeyUnreadable, .aiModelField, .aiModelChoose,
     .aiModelIssue, .aiConsentRevoke,
-    .syncConnectProvider, .syncS3Field, .syncS3FieldIssue, .syncKeysWordField, .syncKeysWordIssue,
+    .syncConnectProvider, .syncS3Field, .syncS3FieldIssue, .syncChooserStorage, .syncKeysWordField, .syncKeysWordIssue,
   ]
 
   public var id: String { rawValue }

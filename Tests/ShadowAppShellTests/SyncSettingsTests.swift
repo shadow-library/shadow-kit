@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import ShadowCore
 import ShadowKeychain
 import ShadowStore
 import ShadowSync
@@ -21,7 +22,8 @@ struct SettingsDevice {
 
   typealias Override = @Sendable (SyncProviderSettings) -> (any StorageProvider)?
 
-  static func launch(_ world: SyncWorld, override: Override? = nil) async throws -> SettingsDevice {
+  /// `stored` is an earlier launch's store, which the same device opens again.
+  static func launch(_ world: SyncWorld, stored: (VaultStore, TrustedClock)? = nil, override: Override? = nil) async throws -> SettingsDevice {
     let wiring = world.wiring
     let sync = SyncRuntimes(
       identity: .fixture,
@@ -36,7 +38,7 @@ struct SettingsDevice {
         return SyncRuntime(
           environment: environment, store: synced.store, device: wiring.device, trustedClock: trustedClock, wallClock: SyncEngine.wallClock(preferring: trustedClock))
       }, wiring: wiring)
-    let (store, clock) = try SyncWorld.openStore()
+    let (store, clock) = try stored ?? SyncWorld.openStore()
     await sync.launch(store, trustedClock: clock)
     let model = SyncSettingsModel(sync: sync)
     await model.refresh()
@@ -239,6 +241,10 @@ struct SyncSettingsTests {
     #expect(unsigned.map(\.kind) == SyncProviderKind.allCases)
     #expect(unsigned.first { $0.kind == .iCloud }?.unavailability == .notSignedForICloud)
     #expect(signed.first { $0.kind == .iCloud }?.isAvailable == true)
+    let moving = SyncProviderOption.all(hasICloud: true, movingFrom: .iCloud).first { $0.kind == .iCloud }
+    #expect(moving?.unavailability == .inUse)
+    #expect(moving?.reason(app: .fixture)?.contains("iCloud") == true)
+    #expect(SyncProviderOption.all(hasICloud: false, movingFrom: .iCloud).first { $0.kind == .iCloud }?.unavailability == .notSignedForICloud)
     for kind in [SyncProviderKind.oneDrive, .googleDrive] {
       let option = unsigned.first { $0.kind == kind }
       #expect(option?.unavailability == .noAppRegistration)
