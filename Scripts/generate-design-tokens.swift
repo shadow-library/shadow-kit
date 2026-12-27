@@ -471,7 +471,7 @@ func write(_ files: [String: String], to directory: URL) throws {
 }
 
 let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-let outputDirectory = root.appending(path: "Packages/ShadowKit/Sources/ShadowDesignSystem/Tokens/Generated")
+let outputDirectory = root.appending(path: "Sources/ShadowDesignSystem/Tokens/Generated")
 
 do {
   try write(try generate(root: root), to: outputDirectory)

@@ -1,7 +1,7 @@
 import Foundation
 
 let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-let defaultRoots = ["Apps", "Packages", "Scripts", "Tuist"]
+let defaultRoots = ["Sources", "Tests", "Scripts"]
 let skippedDirectories: Set<String> = ["Derived", "node_modules"]
 let lockCalls: Set<String> = ["withLock", "withLockUnchecked", "withLockIfAvailable"]
 let allowMarker = Array("yield-under-lock:".utf8)

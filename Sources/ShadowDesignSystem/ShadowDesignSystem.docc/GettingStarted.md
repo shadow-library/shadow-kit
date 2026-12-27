@@ -16,7 +16,7 @@ let project = Project.app(
 
 Then run `mise run bootstrap`. Never use `.external(name:)` with a string for shared modules.
 
-Outside the repository, depend on the `ShadowDesignSystem` product of `Packages/ShadowKit`. The package requires Swift 6.2 and OS 26 on every platform.
+Depend on the `ShadowDesignSystem` product of `https://github.com/shadow-library/shadow-kit.git`. The package requires Swift 6.2 and OS 26 on every platform.
 `ShadowDesignSystem` has no dependencies and uses `MainActor` as its default isolation.
 
 ## Apply the theme

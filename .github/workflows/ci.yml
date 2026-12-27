@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  XCODE_VERSION: "27.2"
+
+jobs:
+  package:
+    name: Package
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v7
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: ${{ env.XCODE_VERSION }}
+      - uses: jdx/mise-action@v5
+      - run: mise run lint
+      - name: Check generated design tokens
+        run: |
+          mise run tokens
+          git add --intent-to-add Sources/ShadowDesignSystem/Tokens/Generated
+          git diff --exit-code -- Sources/ShadowDesignSystem/Tokens/Generated
+      - run: mise run test
+        env:
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 3

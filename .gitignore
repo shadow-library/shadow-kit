@@ -1,37 +1,13 @@
 .DS_Store
-
-# Tuist generates these from the Swift manifests; they are never committed
-*.xcodeproj
-*.xcworkspace
-Derived/
-Tuist/.build/
-
-# SwiftPM
 .build/
 .swiftpm/
 Package.resolved
-!Tuist/Package.resolved
-
-# Xcode
+*.xcodeproj
+*.xcworkspace
 xcuserdata/
 DerivedData/
 *.xcresult
-*.ipa
-*.dSYM.zip
-*.dSYM
-
-# Environment
 .env
 .env.*
-!.env.example
-
-# UI-test reports, screenshots, video and build caches (Scripts/ui-test-run.sh)
-ui-test-results/
-
-# Agent scratch space
 scratch-pad/
 .worktrees/
-.playwright-mcp/
-
-# Store builds: exported .ipa files, export options and logs (Scripts/release-build.sh)
-release-builds/

@@ -1,0 +1,19 @@
+[tasks.test]
+description = "Run the package's tests"
+run = "swift test"
+
+[tasks.tokens]
+description = "Regenerate the design-token Swift sources from Design/tokens.json"
+run = "swift Scripts/generate-design-tokens.swift"
+
+[tasks.lint]
+description = "Check formatting, stream locks and the shell's copy"
+run = [
+  "swift format lint --strict --recursive --parallel Package.swift Sources Tests Scripts",
+  "swift -O Scripts/check-stream-locks.swift",
+  "swift Scripts/check-copy.swift",
+]
+
+[tasks.format]
+description = "Format sources in place"
+run = "swift format format --in-place --recursive --parallel Package.swift Sources Tests Scripts"

@@ -3,6 +3,7 @@ import Foundation
 struct Entry {
   let catalog: String
   let value: String
+  let isShell: Bool
 }
 
 let britishSpellings =
@@ -11,8 +12,9 @@ let britishSpellings =
   + #"catalogue[sd]?|colour(?:s|ed|ful)?|favourites?|behaviours?|licences?|centre[sd]?|towards|travell(?:ed|ing|er)|labell(?:ed|ing)|"#
   + #"modell(?:ed|ing)|neighbours?|honours?|judgement|whilst|amongst|grey)\b"#
 
+/// The shell's catalogs always come along, so an app's labels are held to the shell's spelling from any repository.
+let shell = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Sources/ShadowAppShell/Resources").standardizedFileURL
 let catalogRoots = ["Apps", "Packages"]
-let shellCatalogs = "Packages/ShadowKit/Sources/ShadowAppShell/Resources/"
 
 func values(in node: Any) -> [String] {
   guard let object = node as? [String: Any] else { return [] }
@@ -22,20 +24,19 @@ func values(in node: Any) -> [String] {
   }
 }
 
-func catalogs(under root: URL) -> [String] {
-  catalogRoots.flatMap { directory -> [String] in
-    let enumerator = FileManager.default.enumerator(at: root.appending(path: directory), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-    return (enumerator?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "xcstrings" }.map { String($0.standardizedFileURL.path.dropFirst(root.path.count + 1)) }
-  }
-  .sorted()
+func catalogs(under directory: URL) -> [URL] {
+  let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+  return (enumerator?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "xcstrings" }.map(\.standardizedFileURL).sorted { $0.path < $1.path }
 }
 
-func entries(of catalog: String, under root: URL) throws -> [Entry] {
-  let data = try Data(contentsOf: root.appending(path: catalog))
+func entries(of catalog: URL, under root: URL) throws -> [Entry] {
+  let data = try Data(contentsOf: catalog)
+  let name = catalog.path.hasPrefix(root.path + "/") ? String(catalog.path.dropFirst(root.path.count + 1)) : catalog.lastPathComponent
+  let isShell = catalog.path.hasPrefix(shell.path + "/")
   let strings = (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["strings"] as? [String: Any] ?? [:]
   return strings.flatMap { key, entry -> [Entry] in
     let localized = values(in: entry)
-    return (localized.isEmpty ? [key] : localized).map { Entry(catalog: catalog, value: $0) }
+    return (localized.isEmpty ? [key] : localized).map { Entry(catalog: name, value: $0, isShell: isShell) }
   }
 }
 
@@ -45,7 +46,7 @@ func problems(in all: [Entry]) -> [String] {
     let report = { (rule: String) in found.append("\(entry.catalog): \(rule): \(entry.value)") }
     if entry.value.contains("'") { report("straight apostrophe, use ’") }
     if entry.value.range(of: britishSpellings, options: [.regularExpression, .caseInsensitive]) != nil { report("British spelling, use American") }
-    if entry.catalog.hasPrefix(shellCatalogs), entry.value.range(of: #"\bvaults?\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
+    if entry.isShell, entry.value.range(of: #"\bvaults?\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
       report("the shell never names the vault word, use %@")
     }
   }
@@ -61,9 +62,9 @@ func problems(in all: [Entry]) -> [String] {
 
 let root = URL(filePath: FileManager.default.currentDirectoryPath).standardizedFileURL
 do {
-  let paths = catalogs(under: root)
+  let paths = catalogs(under: shell) + catalogRoots.flatMap { catalogs(under: root.appending(path: $0)) }
   guard !paths.isEmpty else {
-    FileHandle.standardError.write(Data("check-copy: no string catalogs under \(root.path); run it from the repository root\n".utf8))
+    FileHandle.standardError.write(Data("check-copy: no string catalogs in \(shell.path)\n".utf8))
     exit(1)
   }
   let found = problems(in: try paths.flatMap { try entries(of: $0, under: root) })

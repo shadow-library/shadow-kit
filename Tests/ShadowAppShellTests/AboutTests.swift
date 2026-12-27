@@ -127,7 +127,7 @@ struct AboutTests {
 
   @Test("should bundle the repository's notices unchanged")
   func shouldBundleTheRepositorysNoticesUnchanged() throws {
-    let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../THIRD_PARTY_NOTICES.md").standardizedFileURL
+    let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../THIRD_PARTY_NOTICES.md").standardizedFileURL
     let bundled = try #require(Bundle.module.url(forResource: "ThirdPartyNotices", withExtension: "md"))
 
     #expect(try String(contentsOf: bundled, encoding: .utf8) == String(contentsOf: root, encoding: .utf8))
