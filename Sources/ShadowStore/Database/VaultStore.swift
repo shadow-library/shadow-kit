@@ -227,12 +227,18 @@ public final class VaultStore: Sendable {
         scopes = StateScope.allCases
         for scope in scopes { try KernelSchema.clear(scope, in: db) }
         let clock = HybridLogicalClock(replica: newReplica, wallClock: self.wallClock, latest: row.rebuildFloor)
+        var renewed = [EntityRef: HLCTimestamp]()
         relogged = pending.map { change in
           guard !change.isRelayed else { return change }
           let record = change.record
+          let time = clock.now()
+          // The changes that a purge had seen here have other clocks from now on.
+          let seen = record.kind == .purge ? renewed[record.ref].map { PurgeSight([$0]) } : nil
+          let sight = seen.flatMap { seen in PurgeSight(fields: record.fields)?.joined(with: seen) }
+          renewed[record.ref] = time
           return PendingChange(
             record: ChangeRecord(
-              id: self.ids.next(), clock: clock.now(), schema: record.schema, entity: record.entity, key: record.key, kind: record.kind, fields: record.fields),
+              id: self.ids.next(), clock: time, schema: record.schema, entity: record.entity, key: record.key, kind: record.kind, fields: sight?.fields ?? record.fields),
             isRelayed: false)
         }
         row.clock = clock.latest

@@ -2,7 +2,7 @@ import ShadowSync
 
 extension SyncDriveAccess {
   /// A drive stays signed in on this device only while the vault syncs with it or a move started here goes to it: every other account is forgotten, whether a pass that was
-  /// given up, a disconnect, a move elsewhere or an earlier installation left it. Nothing is forgotten while the saved location or move cannot be read.
+  /// given up, a disconnect, a move elsewhere or an earlier installation left it. Nothing is forgotten while `settingsInUse()` cannot tell.
   public func signOutUnused(locations: SyncLocationStore) async throws(SyncSignInError) {
     guard !registrations.kinds.isEmpty, let used = locations.settingsInUse() else { return }
     var failure: SyncSignInError?

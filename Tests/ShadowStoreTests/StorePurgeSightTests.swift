@@ -117,6 +117,29 @@ struct StorePurgeSightTests {
     #expect(recorder.purges.last?[note]?.unseen.isEmpty == true)
   }
 
+  @Test("should have seen its own unsent changes also once a corrected clock has written them anew")
+  func shouldKeepTheSightThroughARebuild() async throws {
+    let (deleting, _) = try Self.open()
+    let sent = Self.set(["title": "a"], Fixture.clock(1, replica: 1))
+    _ = try await deleting.applyRemote([sent])
+    try await deleting.write { transaction in
+      _ = try transaction.set(note, ["status": "draft"])
+      _ = try transaction.purge(note, statingSeen: true)
+      _ = try transaction.set(draft, ["title": "b"])
+      _ = try transaction.purge(draft)
+    }
+    try await deleting.remint(to: ReplicaID(UUID.v7()), mode: .rebuild)
+    let pending = try await deleting.pendingChanges(limit: 10).map(\.line)
+
+    let (store, recorder) = try Self.open()
+    let unseen = Fixture.clock(2, replica: 2)
+    _ = try await store.applyRemote([sent, Self.set(["title": "c"], unseen)])
+    _ = try await store.applyRemote(pending)
+    #expect(recorder.purges.last?[note]?.unseen == [unseen])
+    #expect(recorder.purges.last?[draft] == nil, "a purge that states nothing states nothing after it either")
+    #expect(try await store.loadState(.vault).state(of: note) == deleting.loadState(.vault).state(of: note))
+  }
+
   /// What the build before this one left: its purges say nothing, and it has no place for what they could say.
   @Test("should go on in a store of an earlier build, with the digest it had there")
   func shouldGoOnInAnEarlierStore() async throws {
