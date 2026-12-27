@@ -58,7 +58,7 @@ public struct SyncSettingsView: View {
       Task { await model.refresh() }
       Task { await offer.refresh() }
     }
-    .navigationDestination(isPresented: isShowingKeys) { SyncKeysView(sync: model.sync, start: route.wrappedValue ?? .overview) }
+    .navigationDestination(isPresented: isShowingKeys) { SyncKeysView(sync: model.sync, start: route.wrappedValue ?? .overview).settingsWindowPage() }
     .onDisappear { if !isShowingKeys.wrappedValue { model.leave() } }
     .appIdentity(model.sync.identity)
   }

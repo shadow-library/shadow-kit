@@ -179,6 +179,7 @@ struct DiagnosticsAboutSection: View {
     ShadowGroupedSection {
       NavigationLink {
         DiagnosticsView(identity: identity, model: DiagnosticsModel(builder: .live(identity: identity, version: version, sources: sources)))
+          .settingsWindowPage()
       } label: {
         ShadowListRow(title: Text("Share Diagnostics", tableName: "Diagnostics", bundle: .module), accessory: .chevron) {
           Image(systemName: "stethoscope").foregroundStyle(ShadowColor.textSecondary)

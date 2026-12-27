@@ -88,7 +88,7 @@ public struct AboutView: View {
   private func acknowledgementsSection(_ acknowledgements: Acknowledgements) -> some View {
     ShadowGroupedSection {
       NavigationLink {
-        AcknowledgementsView(acknowledgements: acknowledgements)
+        AcknowledgementsView(acknowledgements: acknowledgements).settingsWindowPage()
       } label: {
         ShadowListRow(title: Text("Acknowledgements", tableName: "About", bundle: .module), accessory: .chevron) {
           Image(systemName: "doc.text").foregroundStyle(ShadowColor.textSecondary)

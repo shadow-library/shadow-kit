@@ -7,6 +7,8 @@ nonisolated public enum ShellAccessibilityID: String, Sendable, CaseIterable {
   case demoLeave = "shell.demo.leave"
   case demoFailureDismiss = "shell.demo.failure-dismiss"
 
+  case settingsBack = "shell.settings.back"
+
   case providerPicker = "shell.provider-sheet.picker"
   case providerNotNow = "shell.provider-sheet.not-now"
   case useSavedKey = "shell.provider-sheet.use-saved-key"
