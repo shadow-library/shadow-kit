@@ -461,6 +461,13 @@ struct RevealPolicyTests {
     #expect(!RevealPolicy.isClear(.zero, in: Self.area))
   }
 
+  @Test("should take an empty frame for no place at all")
+  func shouldNotPlaceEmptyFrame() {
+    #expect(!RevealPolicy.isPlaced(nil))
+    #expect(!RevealPolicy.isPlaced(CGRect(x: 0, y: 1117, width: 0, height: 0)))
+    #expect(RevealPolicy.isPlaced(Self.frame(midY: 900)))
+  }
+
   @Test("should scroll towards the end for an element below the middle and back for one above it")
   func shouldChooseDirectionFromFrame() {
     #expect(RevealPolicy.direction(of: Self.frame(midY: 900), in: Self.area, searchingTowardsEnd: false) == .towardsEnd)

@@ -14,6 +14,11 @@ public enum RevealPolicy {
   /// turns or ends.
   static let stallRetries = 1
   static let settleDelay: TimeInterval = 0.5
+  /// What a press at a Mac window's bottom edge resizes instead of reaching the row under it.
+  static let resizeEdge: CGFloat = 8
+
+  /// The Mac gives a list's row that is scrolled away an empty frame, which tells as little about where it is as none.
+  static func isPlaced(_ frame: CGRect?) -> Bool { frame?.isEmpty == false }
 
   static func isClear(_ frame: CGRect, in area: CGRect) -> Bool { !frame.isEmpty && area.contains(CGPoint(x: frame.midX, y: frame.midY)) }
 

@@ -89,7 +89,7 @@ public final class FlowContext {
         RunLoop.current.run(until: Date().addingTimeInterval(RevealPolicy.settleDelay))
         continue
       }
-      guard frame == nil, !hasReversed else { break }
+      guard !RevealPolicy.isPlaced(frame), !hasReversed else { break }
       hasReversed = true
       stalls = 0
       searchingTowardsEnd.toggle()
@@ -221,6 +221,7 @@ public final class FlowContext {
       }
       return area
     #else
+      area.size.height -= RevealPolicy.resizeEdge
       guard let holding = holdingScrollView(of: identifier, in: area) else { return area }
       return area.intersection(holding.frame)
     #endif
