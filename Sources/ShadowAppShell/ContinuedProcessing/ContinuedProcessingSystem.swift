@@ -52,7 +52,33 @@ public protocol ContinuedProcessingTask: AnyObject {
 
 /// `BGTaskScheduler` for continued processing.
 public protocol ContinuedProcessingScheduler: AnyObject {
-  /// One launch handler for every identifier under `wildcard`; a second registration of the same wildcard replaces the handler.
+  /// One launch handler for every identifier under `wildcard`, which ends in `*`; a second registration of the same wildcard replaces the handler.
   func register(_ wildcard: String, launch: @escaping @MainActor (any ContinuedProcessingTask) -> Void)
   func submit(_ request: ContinuedProcessingRequest) async throws(ContinuedProcessingRefusal)
+}
+
+/// iOS 27 takes no launch handler for the Info.plist's wildcard, ends an app that submits an identifier without one, and ends one that registers an
+/// identifier twice. So each identifier is registered by itself, once per process, before its first submission.
+struct ContinuedProcessingLaunches {
+  typealias Launch = @MainActor (any ContinuedProcessingTask) -> Void
+
+  private var launches: [String: Launch] = [:]
+  private var registered: Set<String> = []
+
+  mutating func set(_ launch: @escaping Launch, under wildcard: String) {
+    launches[wildcard] = launch
+  }
+
+  func launch(for identifier: String) -> Launch? {
+    launches.first { wildcard, _ in wildcard.hasSuffix("*") && identifier.hasPrefix(wildcard.dropLast()) }?.value
+  }
+
+  /// Whether `identifier` may be submitted; `register` is what the system answers, asked again only after it refused.
+  mutating func prepare(_ identifier: String, register: (String) -> Bool) -> Bool {
+    guard launch(for: identifier) != nil else { return false }
+    guard !registered.contains(identifier) else { return true }
+    guard register(identifier) else { return false }
+    registered.insert(identifier)
+    return true
+  }
 }

@@ -7,32 +7,36 @@ import ShadowCore
 #endif
 
 #if os(iOS)
-  /// One per process: the system kills an app that registers the same identifier twice, so each wildcard reaches `BGTaskScheduler` once and a later
-  /// registration only replaces the handler.
+  /// One per process, since the system keeps registrations per process (`ContinuedProcessingLaunches`).
   public final class SystemContinuedProcessingScheduler: ContinuedProcessingScheduler {
     public static let shared = SystemContinuedProcessingScheduler()
 
     nonisolated private static let logger = Logger(category: "jobs")
 
-    private var launches: [String: @MainActor (any ContinuedProcessingTask) -> Void] = [:]
+    private var launches = ContinuedProcessingLaunches()
 
     private init() {}
 
     public func register(_ wildcard: String, launch: @escaping @MainActor (any ContinuedProcessingTask) -> Void) {
-      let first = launches.updateValue(launch, forKey: wildcard) == nil
-      guard first else { return }
-      let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: wildcard, using: .main) { task in
-        MainActor.assumeIsolated { SystemContinuedProcessingScheduler.shared.launched(task, under: wildcard) }
-      }
-      if !registered { Self.logger.error("The continued-processing identifier is not in the Info.plist wildcard=\(wildcard, privacy: .public)") }
+      launches.set(launch, under: wildcard)
     }
 
     public func submit(_ request: ContinuedProcessingRequest) async throws(ContinuedProcessingRefusal) {
+      guard launches.prepare(request.identifier, register: Self.register) else {
+        Self.logger.error("The system took no launch handler for a continued-processing task, so it was not submitted")
+        throw .notPermitted
+      }
       try await Self.send(request)
     }
 
-    private func launched(_ task: BGTask, under wildcard: String) {
-      guard let task = task as? BGContinuedProcessingTask, let launch = launches[wildcard] else { return task.setTaskCompleted(success: false) }
+    private static func register(_ identifier: String) -> Bool {
+      BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
+        MainActor.assumeIsolated { SystemContinuedProcessingScheduler.shared.launched(task) }
+      }
+    }
+
+    private func launched(_ task: BGTask) {
+      guard let task = task as? BGContinuedProcessingTask, let launch = launches.launch(for: task.identifier) else { return task.setTaskCompleted(success: false) }
       launch(SystemContinuedProcessingTask(task))
     }
 
